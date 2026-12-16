@@ -309,6 +309,19 @@ def main():
     ap.add_argument("--no-global-anchors", action="store_true",
                     help="送電線/トンネルの全域DEMアンカー（タイル継ぎ目の段差対策）を無効化し"
                          "タイルローカル走査に戻す（旧挙動）。橋のアンカーは常に有効")
+    # ── 生成過程の分解用（issue #52）。既定はすべて無効で、従来の出力と同一 ──
+    ap.add_argument("--flat-terrain-m", type=float, default=None,
+                    help="地形を標高この値[m]の平面に置き換える（データ源ごとの単独ワールド用）。"
+                         "建物高(DSM-DEM)と樹冠高は置き換える前の実地形で計算するので実測のまま")
+    ap.add_argument("--hide-roads", action="store_true",
+                    help="道路の路面を描かない。道路縁(RdEdg)は読むので、道路縁から作る電柱"
+                         "(--power-poles)だけを単独で見せられる")
+    ap.add_argument("--single-halo", action="store_true",
+                    help="単一範囲でも全域生成(--tiles)と同じ整列クロップ+halo 16 セルで描いて"
+                         "コアへ切り戻す。範囲の縁での建物・道路の描き方を全域生成と揃える")
+    ap.add_argument("--anvil-origin", type=int, nargs=2, default=None, metavar=("X", "Z"),
+                    help="Anvil ワールドで範囲の北西角を置くブロック座標。公開ワールドと同じ"
+                         "座標に置いて見比べるときに使う（spawn も連動）")
     ap.add_argument("--center-lat", type=float, default=None,
                     help="出力エリア中心の緯度（デフォルト 33.875 = 御坊市中心）")
     ap.add_argument("--center-lon", type=float, default=None,
@@ -508,6 +521,15 @@ def main():
             print(f"  canopy: median={np.nanmedian(tree_height_grid[tree_height_grid>0]):.1f}m "
                   f"樹木セル(>2m)={n_tree:,}")
 
+    # 生成過程の分解用（--flat-terrain-m）: 地形を平面に置き換える。建物高・樹冠高は上で
+    # 実地形から計算済みなので高さは実測のまま。dem は dem_info["dem"] と同一配列なので、
+    # 橋・送電線の全域アンカーも平面を参照する。
+    if args.flat_terrain_m is not None:
+        _fin = np.isfinite(dem)
+        dem[_fin] = np.float32(args.flat_terrain_m)
+        print(f"  [flat-terrain] 地形を標高 {args.flat_terrain_m:g} m の平面に置換 "
+              f"({int(_fin.sum()):,} セル)。建物高・樹冠高は置換前の実地形で計算済み")
+
     # 洪水バリア: 建物footprintの高さを地形に加えた DEM で浸水計算（水が建物を避け道路を流れる）。
     # --no-flood-barrier で従来どおり地形のみ。地形描画は dem（建物は別レイヤ）のまま。
     dem_flood = dem
@@ -617,6 +639,10 @@ def main():
     # 隣接タイルが境界セルを共有し合計==全域。各タイルに DEM セル範囲 tile_crop を直接渡す。
     # mapzen（別グリッド fetch）や単一タイルは従来どおり tile_crop=None。
     _aligned = bool(args.tiles) and args.terrain_source == "gsi" and (n_cols * n_rows > 1)
+    # --single-halo: 単一範囲も整列クロップで描く（export_to_nbt が halo 16 セルを付けて
+    # 描き、コアへ切り戻す）。コアのセル範囲は従来の中心クロップと同じ式で決まる。
+    if args.single_halo and args.terrain_source == "gsi" and n_cols * n_rows == 1:
+        _aligned = True
     tile_specs = []  # (ttag, t_lat, t_lon, t_w, t_d, tile_crop, anvil_blk_offset)
     if _aligned:
         _res_lat = dem_info["res_lat"]; _res_lon = dem_info["res_lon"]
@@ -861,6 +887,10 @@ def main():
                     anvil_lname = f"{base_name}{ttag}"
                 else:
                     anvil_out = args.anvil_world
+                if args.anvil_origin is not None:
+                    _ox, _oz = (int(v) for v in args.anvil_origin)
+                    _b = anvil_off or (0, 0)
+                    anvil_off = (int(_b[0]) + _ox, int(_b[1]) + _oz)
             export_to_nbt(
                 dem_info, inundation,
                 lat_center=t_lat, lon_center=t_lon,
@@ -926,6 +956,7 @@ def main():
                 manmade_json=(args.manmade_json or None),
                 manmade_fetch=args.manmade,
                 landmarks_fetch=args.landmarks,
+                hide_roads=args.hide_roads,
                 hollow_buildings=args.hollow_buildings,
                 legend_layer=args.legend_layer,
                 tile_crop=t_crop,
