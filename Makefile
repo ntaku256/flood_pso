@@ -130,7 +130,7 @@ COMMON := --K 16 --seed 0 --preset gobo_walk_1km --methods gt --scale 1.5 \
           --world-base-y $(WORLD_BASE_Y) --nbt-compresslevel $(NBTZ) \
           --fill-gap-osm $(LEGEND) $(EVAC)
 
-.PHONY: help world-full world-test crop crop-clean osm-check osm-fetch \
+.PHONY: help world-full world-test crop crop-clean stages osm-check osm-fetch \
         ci-fixture ci-build ci-preview ci-golden
 .DEFAULT_GOAL := help
 
@@ -144,6 +144,8 @@ help:
 	@echo "  make osm-check    … world-full が要求する OSM geom JSON 4本の実在チェック(world-full が自動実行)"
 	@echo "  make osm-fetch    … 欠けている OSM geom JSON を Overpass から取得(要ネット, bbox=$(OSM_BB))"
 	@echo "  make crop-clean   … crop の出力ワールドと中間 .nbt を削除"
+	@echo "  make stages       … 生成過程の段ごとのワールド(天田橋の北詰128×128、データ源ごと11段+統合9段、約35秒)"
+	@echo "                      → $(STAGES_OUT)/<段>/ と manifest.json (1段だけ: make stages STAGES_ONLY=c05)"
 	@echo "  上書き例: make world-full LEGEND=--legend-layer ORTHO_LAYER=seamlessphoto"
 	@echo "            make world-full POWER= PARKING=   (持っていないOSMフィーチャを明示的に無効化)"
 
@@ -246,6 +248,22 @@ crop: $(BR_SOUTH)
 crop-clean:
 	rm -rf $(CROP_OUT)
 	rm -f $(CROP_NBT)
+
+# 生成過程の段ごとのワールド（issue #52）: 同じ範囲（既定は天田橋の北詰 128×128 ブロック）を、
+#   データ源 1 つだけの段 (s01..s11、地形以外は平らな地面) と 1 つずつ足す段 (c01..c09) に分けて
+#   $(STAGES_OUT)/<段>/ に作り、各段のコマンドとログの要点を manifest.json に残す。
+#   公開ワールド gobo_zenniki_hd と同じブロック座標に置く。全 20 段で約 35 秒（点群キャッシュ有り）。
+#   要: data_cache/wakayama_lidar/$(STAGE_LIDAR)_{grd,org}.txt
+#       （.venv/bin/python tools/wakayama_lidar_dl.py get --kind both --out data_cache/wakayama_lidar 06RC802）
+#   例: make stages STAGES_ONLY=c05,c06   /   make stages STAGE_TEMPLATE=<MC 1.21.11 の level.dat>
+STAGE_LIDAR    ?= 06RC802
+STAGES_OUT     ?= results/anvil/stages
+STAGE_TEMPLATE ?=
+STAGES_ONLY    ?=
+stages:
+	$(PY) tools/world_stages.py --fgd-dir "$(D561)" --fgd-dir "$(D551)" --lidar $(STAGE_LIDAR) \
+	  --out $(STAGES_OUT) $(if $(STAGE_TEMPLATE),--level-template "$(STAGE_TEMPLATE)") \
+	  $(if $(STAGES_ONLY),--only $(STAGES_ONLY))
 
 # ============================================================================
 #  CI プレビュー: *完全合成* の極小 DEM をオフライン決定的に生成し、俯瞰プレビューを

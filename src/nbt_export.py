@@ -468,6 +468,7 @@ def export_to_nbt(dem_info: dict, inundation: np.ndarray,
                   manmade_json: str | None = None,
                   manmade_fetch: bool = False,
                   landmarks_fetch: bool = False,
+                  hide_roads: bool = False,
                   hollow_buildings: bool = True,
                   legend_layer: bool = False,
                   tile_crop: tuple | None = None,
@@ -950,6 +951,12 @@ def export_to_nbt(dem_info: dict, inundation: np.ndarray,
             print(f"  [{_src}] buildings={len(_blds)}  roads={len(_roads)}  "
                   f"→ mask cells: building={int(bm_f.sum())}  road={int(rm_f.sum())}  "
                   f"per-building flat-height median={_med:.1f}m  n_bld={len(building_wall_keys)}")
+
+        # 生成過程の分解用（--hide-roads）: 道路の路面を描かない。道路縁から作る電柱は
+        # fgd_rdedg_xml を別に読み直すので残る。road_mask が None なら縁石処理も走らない。
+        if hide_roads:
+            road_mask = road_major_mask = road_unpaved_mask = None
+            print("  [hide-roads] 道路の路面を描かない（道路縁は電柱の生成にだけ使う）")
 
         # 地表色を空中写真から（最優先の surface_grid_override に流す）
         surface_override = tellus_surface_grid
